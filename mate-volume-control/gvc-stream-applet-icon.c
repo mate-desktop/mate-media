@@ -170,7 +170,7 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
 
             /* Grab focus */
             gtk_grab_add (icon->priv->dock);
-            gtk_widget_grab_focus (icon->priv->dock);
+            gvc_channel_bar_grab_focus (GVC_CHANNEL_BAR (icon->priv->bar));
 
             return TRUE;
         }
@@ -229,9 +229,26 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
                 }
         } while (0);
 
-        gtk_widget_grab_focus (icon->priv->dock);
+        gvc_channel_bar_grab_focus (GVC_CHANNEL_BAR (icon->priv->bar));
 
         return TRUE;
+}
+
+static gboolean
+on_applet_icon_key_press (GtkWidget           *widget,
+                          GdkEventKey         *event,
+                          GvcStreamAppletIcon *icon)
+{
+        (void) widget;
+
+        switch (event->keyval) {
+        case GDK_KEY_Return:
+        case GDK_KEY_KP_Enter:
+        case GDK_KEY_space:
+                return popup_dock (icon, event->time);
+        default:
+                return FALSE;
+        }
 }
 
 static gboolean
@@ -337,6 +354,9 @@ popdown_dock (GvcStreamAppletIcon *icon)
         GdkSeat *seat = gdk_display_get_default_seat (display);
         gdk_seat_ungrab (seat);
 
+        if (gtk_widget_has_grab (icon->priv->dock))
+                gtk_grab_remove (icon->priv->dock);
+
         /* Hide again */
         gtk_widget_unset_state_flags (GTK_WIDGET (icon), GTK_STATE_FLAG_CHECKED);
         gtk_widget_hide (icon->priv->dock);
@@ -382,9 +402,31 @@ on_dock_key_release (GtkWidget           *widget,
 {
         if (event->keyval == GDK_KEY_Escape) {
                 popdown_dock (icon);
+                gtk_widget_grab_focus (GTK_WIDGET (icon));
                 return TRUE;
         }
-        return TRUE;
+
+        if (event->keyval == GDK_KEY_Tab ||
+            event->keyval == GDK_KEY_ISO_Left_Tab ||
+            event->keyval == GDK_KEY_KP_Tab) {
+                GtkDirectionType direction;
+                GtkWidget *toplevel;
+
+                direction = (event->state & GDK_SHIFT_MASK ||
+                             event->keyval == GDK_KEY_ISO_Left_Tab)
+                            ? GTK_DIR_TAB_BACKWARD
+                            : GTK_DIR_TAB_FORWARD;
+
+                popdown_dock (icon);
+                gtk_widget_grab_focus (GTK_WIDGET (icon));
+
+                toplevel = gtk_widget_get_toplevel (GTK_WIDGET (icon));
+                gtk_widget_child_focus (toplevel, direction);
+
+                return TRUE;
+        }
+
+        return FALSE;
 }
 
 static gboolean
@@ -423,10 +465,15 @@ update_icon (GvcStreamAppletIcon *icon)
         gboolean                    muted = FALSE;
         guint                       n = 0;
         gchar                      *markup;
+        gchar                      *accessible_name;
+        AtkObject                  *accessible;
         const gchar                *description;
         MateMixerStreamControlFlags flags;
 
+        accessible = gtk_widget_get_accessible (GTK_WIDGET (icon));
+
         if (icon->priv->control == NULL) {
+                atk_object_set_name (accessible, _("Volume control unavailable"));
                 /* Do not bother creating a tooltip for an unusable icon as it
                  * has no practical use */
                 gtk_widget_set_has_tooltip (GTK_WIDGET (icon), FALSE);
@@ -445,7 +492,7 @@ update_icon (GvcStreamAppletIcon *icon)
 
                 /* Select an icon, they are expected to be sorted, the lowest index being
                  * the mute icon and the rest being volume increments */
-                if (volume <= 0 || muted)
+                if (volume <= 0 || muted || normal == 0)
                         n = 0;
                 else
                         n = CLAMP (3 * volume / normal + 1, 1, 3);
@@ -461,7 +508,36 @@ update_icon (GvcStreamAppletIcon *icon)
 
         description = mate_mixer_stream_control_get_label (icon->priv->control);
 
-        guint volume_percent = (guint) round (100.0 * volume / normal);
+        guint volume_percent = normal > 0
+                ? (guint) round (100.0 * volume / normal)
+                : 0;
+
+        if ((flags & MATE_MIXER_STREAM_CONTROL_VOLUME_READABLE) &&
+            normal > 0) {
+                if (muted)
+                        accessible_name = g_strdup_printf (
+                                _("%s, muted at %u%%"),
+                                icon->priv->display_name,
+                                volume_percent);
+                else
+                        accessible_name = g_strdup_printf (
+                                _("%s, %u%%"),
+                                icon->priv->display_name,
+                                volume_percent);
+        } else if (muted) {
+                accessible_name = g_strdup_printf (
+                        _("%s, muted"),
+                        icon->priv->display_name);
+        } else {
+                accessible_name = g_strdup (icon->priv->display_name);
+        }
+
+        if (g_strcmp0 (atk_object_get_name (accessible),
+                       accessible_name) != 0)
+                atk_object_set_name (accessible, accessible_name);
+
+        g_free (accessible_name);
+
         if (muted) {
                 markup = g_strdup_printf ("<b>%s: %s %u%%</b>\n<small>%s</small>",
                                           icon->priv->display_name,
@@ -762,6 +838,19 @@ gvc_stream_applet_icon_init (GvcStreamAppletIcon *icon)
         icon->priv = gvc_stream_applet_icon_get_instance_private (icon);
 
         icon->priv->sound_settings = g_settings_new ("org.mate.sound");
+
+        gtk_widget_set_can_focus (GTK_WIDGET (icon), TRUE);
+
+        AtkObject *accessible =
+                gtk_widget_get_accessible (GTK_WIDGET (icon));
+
+        atk_object_set_name (accessible, _("Volume control"));
+        atk_object_set_role (accessible, ATK_ROLE_PUSH_BUTTON);
+
+        g_signal_connect (GTK_WIDGET (icon),
+                          "key-press-event",
+                          G_CALLBACK (on_applet_icon_key_press),
+                          icon);
 
         icon->priv->image = GTK_IMAGE (gtk_image_new ());
         gtk_container_add (GTK_CONTAINER (icon), GTK_WIDGET (icon->priv->image));
