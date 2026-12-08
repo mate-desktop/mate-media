@@ -110,6 +110,8 @@ void                gvc_channel_bar_set_size_group      (GvcChannelBar      *bar
 gboolean            gvc_channel_bar_scroll              (GvcChannelBar      *bar,
                                                          GdkScrollDirection  direction);
 
+void                gvc_channel_bar_grab_focus         (GvcChannelBar *bar);
+
 G_END_DECLS
 
 #endif /* __GVC_CHANNEL_BAR_H */

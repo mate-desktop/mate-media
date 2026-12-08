@@ -91,6 +91,13 @@ static gboolean on_scale_scroll_event         (GtkWidget          *widget,
 
 G_DEFINE_TYPE_WITH_PRIVATE (GvcChannelBar, gvc_channel_bar, GTK_TYPE_BOX)
 
+void
+gvc_channel_bar_grab_focus (GvcChannelBar *bar)
+{
+        g_return_if_fail (GVC_IS_CHANNEL_BAR (bar));
+        gtk_widget_grab_focus (bar->priv->scale);
+}
+
 static void
 create_scale_box (GvcChannelBar *bar)
 {
@@ -99,6 +106,11 @@ create_scale_box (GvcChannelBar *bar)
         bar->priv->end_box   = gtk_box_new (bar->priv->orientation, 6);
         bar->priv->scale     = gtk_scale_new (bar->priv->orientation,
                                               bar->priv->adjustment);
+
+        atk_object_set_name (
+                gtk_widget_get_accessible (bar->priv->scale),
+                _("Volume"));
+
         if (bar->priv->orientation == GTK_ORIENTATION_VERTICAL) {
                 gtk_widget_set_size_request (bar->priv->scale, -1, SCALE_SIZE);
 
