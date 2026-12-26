@@ -1014,14 +1014,7 @@ void
 gvc_stream_applet_icon_set_orient (GvcStreamAppletIcon  *icon,
                                    MatePanelAppletOrient orient)
 {
-        /* Sometimes orient does not get properly defined especially on a bottom panel.
-         * Use the applet orientation if it is valid, otherwise set a vertical slider,
-         * otherwise bottom panels get a horizontal slider.
-         */
-        if (orient)
-                icon->priv->orient = orient;
-        else
-                icon->priv->orient = MATE_PANEL_APPLET_ORIENT_DOWN;
+        icon->priv->orient = orient;
 }
 
 void
