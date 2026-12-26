@@ -2,6 +2,7 @@
 
 #include "config.h"
 
+#include <math.h>
 #include <string.h>
 #include <glib/gi18n-lib.h>
 
@@ -14,6 +15,8 @@ struct _GvcPlayerWidgetPrivate
 {
         GvcMprisPlayer *player;
         GtkImage       *cover;
+        GtkWidget      *cover_area;
+        GvcTrackScrollState cover_scroll;
         GtkLabel       *player_label;
         GtkComboBox    *player_combo;
         GtkLabel       *title_label;
@@ -556,6 +559,7 @@ gvc_player_widget_destroy (GtkWidget *object)
 
         /* Async operations own the widget, but not its destroyed children. */
         widget->priv->cover = NULL;
+        widget->priv->cover_area = NULL;
         if (widget->priv->seek_timer_id != 0) {
                 g_source_remove (widget->priv->seek_timer_id);
                 widget->priv->seek_timer_id = 0;
@@ -639,6 +643,7 @@ gvc_player_widget_init (GvcPlayerWidget *widget)
         gtk_box_pack_start (GTK_BOX (widget), header, FALSE, FALSE, 0);
 
         overlay = gtk_overlay_new ();
+        widget->priv->cover_area = overlay;
         gtk_widget_set_halign (overlay, GTK_ALIGN_CENTER);
         gtk_widget_set_size_request (overlay, COVER_SIZE, COVER_SIZE);
 
@@ -817,29 +822,101 @@ gvc_player_widget_set_players (GvcPlayerWidget *widget,
         }
 }
 
+static gboolean
+scroll_event_hits_widget (GtkWidget            *target,
+                          const GdkEventScroll *event)
+{
+        GtkWidget *toplevel;
+        GdkWindow *toplevel_window;
+        GdkWindow *window;
+        gdouble    x;
+        gdouble    y;
+        gint       wx;
+        gint       wy;
+
+        if (event->window == NULL ||
+            !gtk_widget_get_visible (target) ||
+            !gtk_widget_get_mapped (target))
+                return FALSE;
+
+        toplevel = gtk_widget_get_toplevel (target);
+        if (!gtk_widget_is_toplevel (toplevel))
+                return FALSE;
+
+        toplevel_window = gtk_widget_get_window (toplevel);
+        window = event->window;
+        x = event->x;
+        y = event->y;
+
+        while (window != NULL && window != toplevel_window) {
+                gdk_window_coords_to_parent (window, x, y, &x, &y);
+                window = gdk_window_get_parent (window);
+        }
+
+        if (window != toplevel_window)
+                return FALSE;
+
+        if (!gtk_widget_translate_coordinates (toplevel, target, (gint) x, (gint) y, &wx, &wy))
+                return FALSE;
+
+        return wx >= 0 && wy >= 0 &&
+               wx < gtk_widget_get_allocated_width (target) &&
+               wy < gtk_widget_get_allocated_height (target);
+}
+
 gboolean
 gvc_player_widget_scroll_is_seek (GvcPlayerWidget *widget,
                                   GdkEventScroll  *event)
 {
-        GtkAllocation allocation;
-        GdkWindow    *window;
-        gint          x;
-        gint          y;
-
         g_return_val_if_fail (GVC_IS_PLAYER_WIDGET (widget), FALSE);
+        g_return_val_if_fail (event != NULL, FALSE);
 
-        if (!gtk_widget_get_visible (GTK_WIDGET (widget->priv->seek_scale)) ||
-            gtk_widget_get_window (GTK_WIDGET (widget->priv->seek_scale)) == NULL)
+        return scroll_event_hits_widget (GTK_WIDGET (widget->priv->seek_scale), event);
+}
+
+gboolean
+gvc_player_widget_scroll_is_inside (GvcPlayerWidget *widget,
+                                    GdkEventScroll  *event)
+{
+        g_return_val_if_fail (GVC_IS_PLAYER_WIDGET (widget), FALSE);
+        g_return_val_if_fail (event != NULL, FALSE);
+
+        return scroll_event_hits_widget (GTK_WIDGET (widget), event);
+}
+
+gboolean
+gvc_player_widget_scroll_is_cover (GvcPlayerWidget *widget,
+                                   GdkEventScroll  *event)
+{
+        g_return_val_if_fail (GVC_IS_PLAYER_WIDGET (widget), FALSE);
+        g_return_val_if_fail (event != NULL, FALSE);
+
+        if (widget->priv->cover_area == NULL)
                 return FALSE;
 
-        window = gtk_widget_get_window (GTK_WIDGET (widget->priv->seek_scale));
-        gdk_window_get_origin (window, &x, &y);
-        gtk_widget_get_allocation (GTK_WIDGET (widget->priv->seek_scale), &allocation);
+        return scroll_event_hits_widget (widget->priv->cover_area, event);
+}
 
-        return event->x_root >= x + allocation.x &&
-               event->x_root < x + allocation.x + allocation.width &&
-               event->y_root >= y + allocation.y &&
-               event->y_root < y + allocation.y + allocation.height;
+gboolean
+gvc_player_widget_handle_cover_scroll (GvcPlayerWidget *widget,
+                                       GdkEventScroll  *event)
+{
+        gboolean is_horizontal;
+        gint     step;
+
+        g_return_val_if_fail (GVC_IS_PLAYER_WIDGET (widget), FALSE);
+        g_return_val_if_fail (event != NULL, FALSE);
+
+        step = gvc_track_scroll_state_feed (&widget->priv->cover_scroll, event, &is_horizontal);
+        if (step == 0 || widget->priv->player == NULL)
+                return is_horizontal;
+
+        if (step < 0 && gvc_mpris_player_get_can_go_previous (widget->priv->player))
+                gvc_mpris_player_previous (widget->priv->player);
+        else if (step > 0 && gvc_mpris_player_get_can_go_next (widget->priv->player))
+                gvc_mpris_player_next (widget->priv->player);
+
+        return is_horizontal;
 }
 
 gboolean
@@ -849,4 +926,81 @@ gvc_player_widget_handle_seek_scroll (GvcPlayerWidget *widget,
         g_return_val_if_fail (GVC_IS_PLAYER_WIDGET (widget), TRUE);
 
         return seek_by_scroll_event (widget, event);
+}
+
+#define TRACK_SCROLL_GESTURE_GAP_USEC (300 * G_TIME_SPAN_MILLISECOND)
+
+static void
+gvc_track_scroll_state_reset (GvcTrackScrollState *state)
+{
+        g_return_if_fail (state != NULL);
+
+        state->accum = 0.0;
+        state->last_event_time = 0;
+        state->fired = FALSE;
+}
+
+gint
+gvc_track_scroll_state_feed (GvcTrackScrollState  *state,
+                             const GdkEventScroll *event,
+                             gboolean             *is_horizontal)
+{
+        gint64  now;
+        gdouble dx = 0.0;
+        gdouble dy = 0.0;
+        gint    direction = 0;
+
+        g_return_val_if_fail (state != NULL, 0);
+        g_return_val_if_fail (event != NULL, 0);
+
+        if (is_horizontal != NULL)
+                *is_horizontal = FALSE;
+
+        switch (event->direction) {
+        case GDK_SCROLL_LEFT:
+                direction = -1;
+                break;
+        case GDK_SCROLL_RIGHT:
+                direction = 1;
+                break;
+        case GDK_SCROLL_SMOOTH:
+                if (gdk_event_is_scroll_stop_event ((const GdkEvent *) event)) {
+                        gvc_track_scroll_state_reset (state);
+                        if (is_horizontal != NULL)
+                                *is_horizontal = TRUE;
+                        return 0;
+                }
+                gdk_event_get_scroll_deltas ((const GdkEvent *) event, &dx, &dy);
+                if (fabs (dx) <= fabs (dy))
+                        return 0;
+                break;
+        default:
+                return 0;
+        }
+
+        if (is_horizontal != NULL)
+                *is_horizontal = TRUE;
+
+        now = g_get_monotonic_time ();
+        if (state->last_event_time == 0 ||
+            now - state->last_event_time > TRACK_SCROLL_GESTURE_GAP_USEC) {
+                state->accum = 0.0;
+                state->fired = FALSE;
+        }
+        state->last_event_time = now;
+
+        /* Only one track change per gesture */
+        if (state->fired)
+                return 0;
+
+        if (event->direction == GDK_SCROLL_SMOOTH) {
+                state->accum += dx;
+                if (fabs (state->accum) < 1.0)
+                        return 0;
+                direction = state->accum > 0.0 ? 1 : -1;
+        }
+
+        state->accum = 0.0;
+        state->fired = TRUE;
+        return direction;
 }

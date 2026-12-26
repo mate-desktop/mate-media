@@ -58,6 +58,10 @@ struct _GvcStreamAppletIconPrivate
         GtkWidget              *bar;
         GvcMprisPlayer         *player;
         gboolean                player_widget_visible;
+        gboolean                dock_volume_first;
+        guint                   focus_out_id;
+        gint64                  focus_out_popdown_time;
+        GvcTrackScrollState     track_scroll;
         guint                   current_icon;
         gchar                  *display_name;
         MateMixerStreamControl *control;
@@ -114,6 +118,8 @@ configure_dock_layout (GvcStreamAppletIcon *icon,
                        gboolean             volume_first)
 {
         gboolean vertical_panel;
+
+        icon->priv->dock_volume_first = volume_first;
 
         vertical_panel = icon->priv->orient == MATE_PANEL_APPLET_ORIENT_LEFT ||
                          icon->priv->orient == MATE_PANEL_APPLET_ORIENT_RIGHT;
@@ -205,8 +211,8 @@ configure_dock_layout (GvcStreamAppletIcon *icon,
         }
 }
 
-static gboolean
-popup_dock (GvcStreamAppletIcon *icon, guint time)
+static void
+place_dock (GvcStreamAppletIcon *icon)
 {
         GtkAllocation  allocation;
         GtkAllocation  anchor;
@@ -220,7 +226,6 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
         screen = gtk_widget_get_screen (GTK_WIDGET (icon));
         gtk_widget_get_allocation (GTK_WIDGET (icon), &allocation);
         gdk_window_get_origin (gtk_widget_get_window (GTK_WIDGET (icon)), &allocation.x, &allocation.y);
-        gtk_widget_set_state_flags (GTK_WIDGET (icon), GTK_STATE_FLAG_CHECKED, FALSE);
 
         /* position roughly */
         gtk_window_set_screen (GTK_WINDOW (icon->priv->dock), screen);
@@ -230,7 +235,6 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
         monitor_num = gdk_display_get_monitor_at_window (display, gtk_widget_get_window (GTK_WIDGET (icon)));
         gdk_monitor_get_geometry (monitor_num, &monitor);
 
-        gtk_container_foreach (GTK_CONTAINER (icon->priv->dock), (GtkCallback) gtk_widget_show_all, NULL);
         gtk_widget_get_preferred_size (icon->priv->dock, &dock_req, NULL);
 
 #if defined(ENABLE_WAYLAND)
@@ -340,13 +344,7 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
             }
             /* Discard a size retained from a previous popup layout. */
             gtk_window_resize (GTK_WINDOW (icon->priv->dock), 1, 1);
-            gtk_widget_show_all (icon->priv->dock);
-
-            /* Grab focus */
-            gtk_grab_add (icon->priv->dock);
-            gtk_widget_grab_focus (icon->priv->dock);
-
-            return TRUE;
+            return;
         } else if (GDK_IS_WAYLAND_DISPLAY (display)) {
             GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (icon));
 
@@ -443,12 +441,35 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
          * the orientation */
         gtk_window_resize (GTK_WINDOW (icon->priv->dock), 1, 1);
 
+        /* GTK skips the move of a hidden popup that it last asked to be there */
+        if (gtk_widget_get_realized (icon->priv->dock))
+                gdk_window_move (gtk_widget_get_window (icon->priv->dock), x, y);
+}
+
+static gboolean
+popup_dock (GvcStreamAppletIcon *icon, guint time)
+{
+        GdkDisplay *display;
+
+        gtk_widget_set_state_flags (GTK_WIDGET (icon), GTK_STATE_FLAG_CHECKED, FALSE);
+
+        gtk_container_foreach (GTK_CONTAINER (icon->priv->dock), (GtkCallback) gtk_widget_show_all, NULL);
+        place_dock (icon);
         gtk_widget_show_all (icon->priv->dock);
 
         /* Grab focus */
         gtk_grab_add (icon->priv->dock);
 
         display = gtk_widget_get_display (icon->priv->dock);
+
+#if defined(ENABLE_WAYLAND)
+        if (GDK_IS_WAYLAND_DISPLAY (display) &&
+            gtk_layer_is_layer_window (GTK_WINDOW (icon->priv->dock))) {
+                gtk_window_present (GTK_WINDOW (icon->priv->dock));
+                gtk_widget_grab_focus (icon->priv->dock);
+                return TRUE;
+        }
+#endif
 
         do {
                 GdkSeat *seat = gdk_display_get_default_seat (display);
@@ -473,13 +494,65 @@ popup_dock (GvcStreamAppletIcon *icon, guint time)
         return TRUE;
 }
 
+static void popdown_dock (GvcStreamAppletIcon *icon);
+
+static gboolean
+event_is_on_icon (GvcStreamAppletIcon *icon, GdkEvent *event)
+{
+        GtkWidget *event_widget = gtk_get_event_widget (event);
+        GdkWindow *icon_window;
+        gdouble    x_root;
+        gdouble    y_root;
+        gint       icon_x;
+        gint       icon_y;
+
+        if (event_widget == NULL)
+                return FALSE;
+
+        if (event_widget == GTK_WIDGET (icon) ||
+            gtk_widget_is_ancestor (event_widget, GTK_WIDGET (icon)))
+                return TRUE;
+
+        if (event_widget != icon->priv->dock)
+                return FALSE;
+
+#if defined(ENABLE_WAYLAND)
+        if (GDK_IS_WAYLAND_DISPLAY (gtk_widget_get_display (GTK_WIDGET (icon))))
+                return FALSE;
+#endif
+
+        icon_window = gtk_widget_get_window (GTK_WIDGET (icon));
+        if (icon_window == NULL || !gdk_event_get_root_coords (event, &x_root, &y_root))
+                return FALSE;
+
+        gdk_window_get_origin (icon_window, &icon_x, &icon_y);
+
+        return x_root >= icon_x &&
+               y_root >= icon_y &&
+               x_root < icon_x + gtk_widget_get_allocated_width (GTK_WIDGET (icon)) &&
+               y_root < icon_y + gtk_widget_get_allocated_height (GTK_WIDGET (icon));
+}
+
 static gboolean
 on_applet_icon_button_press (GtkWidget           *applet_icon,
                              GdkEventButton      *event,
                              GvcStreamAppletIcon *icon)
 {
+        if (event->button == 1 && event->type != GDK_BUTTON_PRESS)
+                return TRUE;
+
         if (event->button == 1) {
-                popup_dock (icon, GDK_CURRENT_TIME);
+                gboolean just_closed;
+
+                just_closed = icon->priv->focus_out_popdown_time != 0 &&
+                              g_get_monotonic_time () - icon->priv->focus_out_popdown_time <
+                              400 * G_TIME_SPAN_MILLISECOND;
+                icon->priv->focus_out_popdown_time = 0;
+
+                if (gtk_widget_get_visible (icon->priv->dock))
+                        popdown_dock (icon);
+                else if (!just_closed)
+                        popup_dock (icon, GDK_CURRENT_TIME);
                 return TRUE;
         }
 
@@ -570,19 +643,20 @@ on_applet_icon_scroll_event (GtkWidget           *event_box,
                              GdkEventScroll      *event,
                              GvcStreamAppletIcon *icon)
 {
-        if (icon->priv->player != NULL) {
-                if (icon->priv->applet_settings != NULL &&
-                    !g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls"))
-                        return gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
+        if (icon->priv->player != NULL &&
+            (icon->priv->applet_settings == NULL ||
+             g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls"))) {
+                gboolean is_horizontal;
+                gint     step;
 
-                if (event->direction == GDK_SCROLL_LEFT) {
+                step = gvc_track_scroll_state_feed (&icon->priv->track_scroll, event, &is_horizontal);
+                if (step < 0)
                         gvc_mpris_player_previous (icon->priv->player);
-                        return TRUE;
-                }
-                if (event->direction == GDK_SCROLL_RIGHT) {
+                else if (step > 0)
                         gvc_mpris_player_next (icon->priv->player);
+
+                if (is_horizontal)
                         return TRUE;
-                }
         }
 
         return gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
@@ -617,6 +691,42 @@ gvc_icon_release_grab (GvcStreamAppletIcon *icon, GdkEventButton *event)
         /* Hide again */
         gtk_widget_unset_state_flags (GTK_WIDGET (icon), GTK_STATE_FLAG_CHECKED);
         gtk_widget_hide (icon->priv->dock);
+}
+static gboolean
+gvc_dock_event_is_inside (GtkWidget *dock,
+                          GdkEvent  *event,
+                          gdouble    x,
+                          gdouble    y)
+{
+        GtkWidget *event_widget;
+        gdouble    x_root;
+        gdouble    y_root;
+        gint       dock_x;
+        gint       dock_y;
+
+        event_widget = gtk_get_event_widget (event);
+        if (event_widget == NULL)
+                return FALSE;
+
+        if (event_widget != dock)
+                return gtk_widget_is_ancestor (event_widget, dock);
+
+#if defined(ENABLE_WAYLAND)
+        if (GDK_IS_WAYLAND_DISPLAY (gtk_widget_get_display (dock)))
+                return x >= 0 && y >= 0 &&
+                       x < gtk_widget_get_allocated_width (dock) &&
+                       y < gtk_widget_get_allocated_height (dock);
+#endif
+
+        if (!gdk_event_get_root_coords (event, &x_root, &y_root))
+                return FALSE;
+
+        gdk_window_get_origin (gtk_widget_get_window (dock), &dock_x, &dock_y);
+
+        return x_root >= dock_x &&
+               y_root >= dock_y &&
+               x_root < dock_x + gtk_widget_get_allocated_width (dock) &&
+               y_root < dock_y + gtk_widget_get_allocated_height (dock);
 }
 
 void
@@ -700,10 +810,22 @@ gvc_stream_applet_icon_set_player_widget_visible (GvcStreamAppletIcon *icon,
 {
         g_return_if_fail (GVC_IS_STREAM_APPLET_ICON (icon));
 
+        visible = visible != FALSE;
+        if (icon->priv->player_widget_visible == visible)
+                return;
+
         icon->priv->player_widget_visible = visible;
 
         if (icon->priv->player_separator != NULL)
                 gtk_widget_set_visible (icon->priv->player_separator, visible);
+
+        if (icon->priv->player_widget == NULL)
+                return;
+
+        if (gtk_widget_get_visible (icon->priv->dock))
+                place_dock (icon);
+        else
+                configure_dock_layout (icon, icon->priv->dock_volume_first);
 }
 
 static gboolean
@@ -711,11 +833,7 @@ on_dock_button_press (GtkWidget           *widget,
                       GdkEventButton      *event,
                       GvcStreamAppletIcon *icon)
 {
-        GtkAllocation allocation;
         GtkWidget    *current_grab;
-        gint          dock_x;
-        gint          dock_y;
-        gboolean      inside_dock;
 
         if (event->type == GDK_BUTTON_PRESS) {
                 current_grab = gtk_grab_get_current ();
@@ -724,18 +842,12 @@ on_dock_button_press (GtkWidget           *widget,
                     !gtk_widget_is_ancestor (current_grab, icon->priv->dock))
                         return FALSE;
 
-                gtk_widget_get_allocation (icon->priv->dock, &allocation);
-                gdk_window_get_origin (gtk_widget_get_window (icon->priv->dock),
-                                       &dock_x,
-                                       &dock_y);
-                inside_dock = event->x_root >= dock_x &&
-                              event->x_root < dock_x + allocation.width &&
-                              event->y_root >= dock_y &&
-                              event->y_root < dock_y + allocation.height;
-
-                if (inside_dock)
+                if (gvc_dock_event_is_inside (icon->priv->dock, (GdkEvent *) event, event->x, event->y))
                         return FALSE;
 
+                /* Any click outside closes the popup, including a click on
+                 * the icon itself (which is consumed here, so it does not
+                 * reopen it). */
                 gvc_icon_release_grab (icon, event);
                 return TRUE;
         }
@@ -758,6 +870,57 @@ popdown_dock (GvcStreamAppletIcon *icon)
         /* Hide again */
         gtk_widget_unset_state_flags (GTK_WIDGET (icon), GTK_STATE_FLAG_CHECKED);
         gtk_widget_hide (icon->priv->dock);
+}
+
+#if defined(ENABLE_WAYLAND)
+static gboolean
+dock_focus_out_cb (gpointer data)
+{
+        GvcStreamAppletIcon *icon = GVC_STREAM_APPLET_ICON (data);
+        GtkWidget           *current_grab;
+
+        icon->priv->focus_out_id = 0;
+
+        if (!gtk_widget_get_visible (icon->priv->dock) ||
+            gtk_window_is_active (GTK_WINDOW (icon->priv->dock)))
+                return G_SOURCE_REMOVE;
+
+        current_grab = gtk_grab_get_current ();
+        if (current_grab != NULL &&
+            current_grab != icon->priv->dock &&
+            !gtk_widget_is_ancestor (current_grab, icon->priv->dock))
+                return G_SOURCE_REMOVE;
+
+        popdown_dock (icon);
+        icon->priv->focus_out_popdown_time = g_get_monotonic_time ();
+        return G_SOURCE_REMOVE;
+}
+#endif
+
+static gboolean
+on_dock_focus_out (GtkWidget           *widget,
+                   GdkEventFocus       *event,
+                   GvcStreamAppletIcon *icon)
+{
+#if defined(ENABLE_WAYLAND)
+        if (GDK_IS_WAYLAND_DISPLAY (gtk_widget_get_display (widget)) &&
+            gtk_layer_is_layer_window (GTK_WINDOW (widget)) &&
+            icon->priv->focus_out_id == 0)
+                icon->priv->focus_out_id = g_timeout_add (100, dock_focus_out_cb, icon);
+#endif
+        return FALSE;
+}
+
+static gboolean
+on_dock_focus_in (GtkWidget           *widget,
+                  GdkEventFocus       *event,
+                  GvcStreamAppletIcon *icon)
+{
+        if (icon->priv->focus_out_id != 0) {
+                g_source_remove (icon->priv->focus_out_id);
+                icon->priv->focus_out_id = 0;
+        }
+        return FALSE;
 }
 
 /* This is called when the grab is broken for either the dock, or the scale */
@@ -813,14 +976,53 @@ on_dock_scroll_event (GtkWidget           *widget,
                       GdkEventScroll      *event,
                       GvcStreamAppletIcon *icon)
 {
+        if (event_is_on_icon (icon, (GdkEvent *) event))
+                return on_applet_icon_scroll_event (GTK_WIDGET (icon), event, icon);
+
+        if (!gvc_dock_event_is_inside (icon->priv->dock, (GdkEvent *) event, event->x, event->y))
+                return TRUE;
+
         if (icon->priv->player_widget_visible &&
             icon->priv->player_widget != NULL &&
             GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
             gvc_player_widget_scroll_is_seek (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
                 return gvc_player_widget_handle_seek_scroll (GVC_PLAYER_WIDGET (icon->priv->player_widget), event);
 
-        /* Forward event to the applet icon */
-        on_applet_icon_scroll_event (NULL, event, icon);
+        if (icon->priv->player_widget_visible &&
+            icon->priv->player_widget != NULL &&
+            GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
+            gvc_player_widget_scroll_is_cover (GVC_PLAYER_WIDGET (icon->priv->player_widget), event)) {
+                GdkScrollDirection direction = event->direction;
+
+                if ((icon->priv->applet_settings == NULL ||
+                     g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls")) &&
+                    gvc_player_widget_handle_cover_scroll (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
+                        return TRUE;
+
+                if (direction == GDK_SCROLL_SMOOTH) {
+                        gdouble dx = 0.0;
+                        gdouble dy = 0.0;
+
+                        gdk_event_get_scroll_deltas ((const GdkEvent *) event, &dx, &dy);
+                        if (dy > 0.0)
+                                direction = GDK_SCROLL_DOWN;
+                        else if (dy < 0.0)
+                                direction = GDK_SCROLL_UP;
+                        else
+                                return TRUE;
+                }
+
+                gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), direction);
+                return TRUE;
+        }
+
+        if (icon->priv->player_widget_visible &&
+            icon->priv->player_widget != NULL &&
+            GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
+            gvc_player_widget_scroll_is_inside (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
+                return TRUE;
+
+        gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
         return TRUE;
 }
 
@@ -1177,6 +1379,11 @@ gvc_stream_applet_icon_dispose (GObject *object)
 {
         GvcStreamAppletIcon *icon = GVC_STREAM_APPLET_ICON (object);
 
+        if (icon->priv->focus_out_id != 0) {
+                g_source_remove (icon->priv->focus_out_id);
+                icon->priv->focus_out_id = 0;
+        }
+
         if (icon->priv->dock != NULL) {
                 gtk_widget_destroy (icon->priv->dock);
                 icon->priv->dock = NULL;
@@ -1312,6 +1519,14 @@ gvc_stream_applet_icon_init (GvcStreamAppletIcon *icon)
         g_signal_connect (G_OBJECT (icon->priv->dock),
                           "grab-broken-event",
                           G_CALLBACK (on_dock_grab_broken_event),
+                          icon);
+        g_signal_connect (G_OBJECT (icon->priv->dock),
+                          "focus-out-event",
+                          G_CALLBACK (on_dock_focus_out),
+                          icon);
+        g_signal_connect (G_OBJECT (icon->priv->dock),
+                          "focus-in-event",
+                          G_CALLBACK (on_dock_focus_in),
                           icon);
 
         frame = gtk_frame_new (NULL);
