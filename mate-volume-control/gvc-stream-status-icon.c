@@ -52,6 +52,10 @@ struct _GvcStreamStatusIconPrivate
         GtkWidget              *bar;
         GvcMprisPlayer         *player;
         gboolean                player_widget_visible;
+        GdkRectangle            dock_area;
+        GtkOrientation          dock_orientation;
+        gboolean                dock_volume_first;
+        GvcTrackScrollState     track_scroll;
         guint                   current_icon;
         gchar                  *display_name;
         MateMixerStreamControl *control;
@@ -117,6 +121,9 @@ configure_dock_layout (GvcStreamStatusIcon *icon,
                        gboolean             volume_first)
 {
         gboolean vertical_tray;
+
+        icon->priv->dock_orientation = tray_orientation;
+        icon->priv->dock_volume_first = volume_first;
 
         vertical_tray = tray_orientation == GTK_ORIENTATION_VERTICAL;
 
@@ -203,12 +210,11 @@ configure_dock_layout (GvcStreamStatusIcon *icon,
                                                    : GTK_ORIENTATION_VERTICAL);
 }
 
-static gboolean
-popup_dock (GvcStreamStatusIcon *icon, guint time)
+static void
+place_dock (GvcStreamStatusIcon *icon)
 {
-        GdkRectangle   area;
-        GtkOrientation orientation;
-        GdkDisplay    *display;
+        GdkRectangle   area = icon->priv->dock_area;
+        GtkOrientation orientation = icon->priv->dock_orientation;
         GdkScreen     *screen;
         int            x;
         int            y;
@@ -216,37 +222,11 @@ popup_dock (GvcStreamStatusIcon *icon, guint time)
         GdkRectangle   monitor;
         GtkRequisition dock_req;
 
-        screen = gtk_status_icon_get_screen (GTK_STATUS_ICON (icon));
-
-        if (gtk_status_icon_get_geometry (GTK_STATUS_ICON (icon),
-                                          &screen,
-                                          &area,
-                                          &orientation) == FALSE) {
-                /* Some platforms (notably Wayland / StatusNotifierItem hosts)
-                 * don't expose tray geometry; position the dock near the
-                 * pointer as a best-effort fallback. */
-                GdkDevice *pointer;
-                GdkSeat   *seat;
-
-                g_warning ("Unable to determine geometry of status icon");
-
-                screen = gdk_screen_get_default ();
-                seat = gdk_display_get_default_seat (gdk_screen_get_display (screen));
-                pointer = gdk_seat_get_pointer (seat);
-                gdk_device_get_position (pointer, NULL, &area.x, &area.y);
-                area.width = 1;
-                area.height = 1;
-                orientation = GTK_ORIENTATION_HORIZONTAL;
-        }
-
-        gtk_window_set_screen (GTK_WINDOW (icon->priv->dock), screen);
-
+        screen = gtk_window_get_screen (GTK_WINDOW (icon->priv->dock));
         monitor_num = gdk_display_get_monitor_at_point (gdk_screen_get_display (screen), area.x, area.y);
         gdk_monitor_get_geometry (monitor_num, &monitor);
         configure_dock_layout (icon, orientation, FALSE);
 
-        gtk_container_foreach (GTK_CONTAINER (icon->priv->dock),
-                               (GtkCallback) gtk_widget_show_all, NULL);
         gtk_widget_get_preferred_size (icon->priv->dock, &dock_req, NULL);
 
         if (orientation == GTK_ORIENTATION_VERTICAL) {
@@ -282,6 +262,49 @@ popup_dock (GvcStreamStatusIcon *icon, guint time)
          * the orientation */
         gtk_window_resize (GTK_WINDOW (icon->priv->dock), 1, 1);
 
+        /* GTK skips the move of a hidden popup that it last asked to be there */
+        if (gtk_widget_get_realized (icon->priv->dock))
+                gdk_window_move (gtk_widget_get_window (icon->priv->dock), x, y);
+}
+
+static gboolean
+popup_dock (GvcStreamStatusIcon *icon, guint time)
+{
+        GdkRectangle   area;
+        GtkOrientation orientation;
+        GdkDisplay    *display;
+        GdkScreen     *screen;
+
+        screen = gtk_status_icon_get_screen (GTK_STATUS_ICON (icon));
+
+        if (gtk_status_icon_get_geometry (GTK_STATUS_ICON (icon),
+                                          &screen,
+                                          &area,
+                                          &orientation) == FALSE) {
+                /* Some platforms (notably Wayland / StatusNotifierItem hosts)
+                 * don't expose tray geometry; position the dock near the
+                 * pointer as a best-effort fallback. */
+                GdkDevice *pointer;
+                GdkSeat   *seat;
+
+                g_warning ("Unable to determine geometry of status icon");
+
+                screen = gdk_screen_get_default ();
+                seat = gdk_display_get_default_seat (gdk_screen_get_display (screen));
+                pointer = gdk_seat_get_pointer (seat);
+                gdk_device_get_position (pointer, NULL, &area.x, &area.y);
+                area.width = 1;
+                area.height = 1;
+                orientation = GTK_ORIENTATION_HORIZONTAL;
+        }
+
+        icon->priv->dock_area = area;
+        icon->priv->dock_orientation = orientation;
+
+        gtk_window_set_screen (GTK_WINDOW (icon->priv->dock), screen);
+        gtk_container_foreach (GTK_CONTAINER (icon->priv->dock),
+                               (GtkCallback) gtk_widget_show_all, NULL);
+        place_dock (icon);
         gtk_widget_show_all (icon->priv->dock);
 
         /* Grab focus */
@@ -684,22 +707,53 @@ on_status_icon_scroll_event (GtkStatusIcon       *status_icon,
                              GdkEventScroll      *event,
                              GvcStreamStatusIcon *icon)
 {
-        if (icon->priv->player != NULL) {
-                if (icon->priv->applet_settings != NULL &&
-                    !g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls"))
-                        return gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
+        if (icon->priv->player != NULL &&
+            (icon->priv->applet_settings == NULL ||
+             g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls"))) {
+                gboolean is_horizontal;
+                gint     step;
 
-                if (event->direction == GDK_SCROLL_LEFT) {
+                step = gvc_track_scroll_state_feed (&icon->priv->track_scroll, event, &is_horizontal);
+                if (step < 0)
                         gvc_mpris_player_previous (icon->priv->player);
-                        return TRUE;
-                }
-                if (event->direction == GDK_SCROLL_RIGHT) {
+                else if (step > 0)
                         gvc_mpris_player_next (icon->priv->player);
+
+                if (is_horizontal)
                         return TRUE;
-                }
         }
 
         return gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
+}
+
+static gboolean
+gvc_dock_event_is_inside (GtkWidget *dock,
+                          GdkEvent  *event,
+                          gdouble    x,
+                          gdouble    y)
+{
+        GtkWidget *event_widget;
+        gdouble    x_root;
+        gdouble    y_root;
+        gint       dock_x;
+        gint       dock_y;
+
+        event_widget = gtk_get_event_widget (event);
+        if (event_widget == NULL)
+                return FALSE;
+
+        if (event_widget != dock)
+                return gtk_widget_is_ancestor (event_widget, dock);
+
+        if (!gdk_event_get_root_coords (event, &x_root, &y_root))
+                return FALSE;
+
+        gdk_window_get_origin (gtk_widget_get_window (dock), &dock_x, &dock_y);
+
+        return x_root >= dock_x &&
+               y_root >= dock_y &&
+               x_root < dock_x + gtk_widget_get_allocated_width (dock) &&
+               y_root < dock_y + gtk_widget_get_allocated_height (dock);
 }
 
 static void
@@ -819,13 +873,50 @@ on_dock_scroll_event (GtkWidget           *widget,
                       GdkEventScroll      *event,
                       GvcStreamStatusIcon *icon)
 {
+        if (!gvc_dock_event_is_inside (icon->priv->dock, (GdkEvent *) event, event->x, event->y))
+                return TRUE;
+
         if (icon->priv->player_widget_visible &&
             icon->priv->player_widget != NULL &&
             GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
             gvc_player_widget_scroll_is_seek (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
                 return gvc_player_widget_handle_seek_scroll (GVC_PLAYER_WIDGET (icon->priv->player_widget), event);
 
-        on_status_icon_scroll_event (NULL, event, icon);
+        if (icon->priv->player_widget_visible &&
+            icon->priv->player_widget != NULL &&
+            GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
+            gvc_player_widget_scroll_is_cover (GVC_PLAYER_WIDGET (icon->priv->player_widget), event)) {
+                GdkScrollDirection direction = event->direction;
+
+                if ((icon->priv->applet_settings == NULL ||
+                     g_settings_get_boolean (icon->priv->applet_settings, "horizontal-scroll-controls")) &&
+                    gvc_player_widget_handle_cover_scroll (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
+                        return TRUE;
+
+                if (direction == GDK_SCROLL_SMOOTH) {
+                        gdouble dx = 0.0;
+                        gdouble dy = 0.0;
+
+                        gdk_event_get_scroll_deltas ((const GdkEvent *) event, &dx, &dy);
+                        if (dy > 0.0)
+                                direction = GDK_SCROLL_DOWN;
+                        else if (dy < 0.0)
+                                direction = GDK_SCROLL_UP;
+                        else
+                                return TRUE;
+                }
+
+                gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), direction);
+                return TRUE;
+        }
+
+        if (icon->priv->player_widget_visible &&
+            icon->priv->player_widget != NULL &&
+            GVC_IS_PLAYER_WIDGET (icon->priv->player_widget) &&
+            gvc_player_widget_scroll_is_inside (GVC_PLAYER_WIDGET (icon->priv->player_widget), event))
+                return TRUE;
+
+        gvc_channel_bar_scroll (GVC_CHANNEL_BAR (icon->priv->bar), event->direction);
         return TRUE;
 }
 
@@ -1120,7 +1211,9 @@ gvc_stream_status_icon_set_player_widget (GvcStreamStatusIcon *icon,
                                        1);
         }
 
-        configure_dock_layout (icon, GTK_ORIENTATION_HORIZONTAL, FALSE);
+        configure_dock_layout (icon,
+                               icon->priv->dock_orientation,
+                               icon->priv->dock_volume_first);
 }
 
 static void
@@ -1159,12 +1252,21 @@ gvc_stream_status_icon_set_player_widget_visible (GvcStreamStatusIcon *icon,
 {
         g_return_if_fail (GVC_IS_STREAM_STATUS_ICON (icon));
 
+        visible = visible != FALSE;
+        if (icon->priv->player_widget_visible == visible)
+                return;
+
         icon->priv->player_widget_visible = visible;
 
         if (icon->priv->player_separator != NULL)
                 gtk_widget_set_visible (icon->priv->player_separator, visible);
 
-        configure_dock_layout (icon, GTK_ORIENTATION_HORIZONTAL, FALSE);
+        if (gtk_widget_get_visible (icon->priv->dock))
+                place_dock (icon);
+        else
+                configure_dock_layout (icon,
+                                       icon->priv->dock_orientation,
+                                       icon->priv->dock_volume_first);
 }
 
 void

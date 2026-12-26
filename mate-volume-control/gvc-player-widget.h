@@ -37,8 +37,25 @@ void        gvc_player_widget_set_players (GvcPlayerWidget *widget,
                                             GvcMprisPlayer  *active_player);
 gboolean    gvc_player_widget_scroll_is_seek (GvcPlayerWidget *widget,
                                                GdkEventScroll  *event);
+gboolean    gvc_player_widget_scroll_is_inside (GvcPlayerWidget *widget,
+                                                 GdkEventScroll  *event);
 gboolean    gvc_player_widget_handle_seek_scroll (GvcPlayerWidget *widget,
                                                    GdkEventScroll  *event);
+gboolean    gvc_player_widget_scroll_is_cover (GvcPlayerWidget *widget,
+                                                GdkEventScroll  *event);
+gboolean    gvc_player_widget_handle_cover_scroll (GvcPlayerWidget *widget,
+                                                    GdkEventScroll  *event);
+
+typedef struct
+{
+        gdouble  accum;
+        gint64   last_event_time;
+        gboolean fired;
+} GvcTrackScrollState;
+
+gint        gvc_track_scroll_state_feed  (GvcTrackScrollState  *state,
+                                          const GdkEventScroll *event,
+                                          gboolean             *is_horizontal);
 
 G_END_DECLS
 
