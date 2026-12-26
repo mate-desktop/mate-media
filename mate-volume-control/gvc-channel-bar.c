@@ -36,6 +36,10 @@
 
 #define SCALE_SIZE 128
 
+/* After the user changes the volume, ignore volume notifications from the
+ * mixer for this long. This fixes the async jumping issue */
+#define USER_CHANGE_HOLD_USEC (300 * G_TIME_SPAN_MILLISECOND)
+
 struct _GvcChannelBarPrivate
 {
         GtkOrientation              orientation;
@@ -57,6 +61,8 @@ struct _GvcChannelBarPrivate
         GtkSizeGroup               *size_group;
         gboolean                    symmetric;
         gboolean                    click_lock;
+        gint64                      user_change_time;
+        guint                       resync_id;
         MateMixerStreamControl     *control;
         MateMixerStreamControlFlags control_flags;
 };
@@ -88,6 +94,8 @@ static gboolean on_scale_button_release_event (GtkWidget          *widget,
 static gboolean on_scale_scroll_event         (GtkWidget          *widget,
                                                GdkEventScroll     *event,
                                                GvcChannelBar      *bar);
+
+static void     update_adjustment_value       (GvcChannelBar      *bar);
 
 G_DEFINE_TYPE_WITH_PRIVATE (GvcChannelBar, gvc_channel_bar, GTK_TYPE_BOX)
 
@@ -214,6 +222,8 @@ on_adjustment_value_changed (GtkAdjustment *adjustment,
         value = gtk_adjustment_get_value (bar->priv->adjustment);
         lower = gtk_adjustment_get_lower (bar->priv->adjustment);
 
+        bar->priv->user_change_time = g_get_monotonic_time ();
+
         if (bar->priv->control_flags & MATE_MIXER_STREAM_CONTROL_MUTE_WRITABLE)
                 mate_mixer_stream_control_set_mute (bar->priv->control, (value <= lower));
 
@@ -238,6 +248,12 @@ update_layout (GvcChannelBar *bar)
 
         if (bar->priv->scale == NULL)
                 return;
+
+        /* The new scale never gets the release of a button held on this one */
+        if (bar->priv->click_lock == TRUE) {
+                bar->priv->click_lock = FALSE;
+                update_adjustment_value (bar);
+        }
 
         frame = gtk_widget_get_parent (bar->priv->scale_box);
 
@@ -529,12 +545,47 @@ on_scale_scroll_event (GtkWidget      *widget,
         return gvc_channel_bar_scroll (bar, direction);
 }
 
+static gboolean
+resync_adjustment_cb (gpointer data)
+{
+        GvcChannelBar *bar = GVC_CHANNEL_BAR (data);
+        gint64         elapsed;
+
+        elapsed = g_get_monotonic_time () - bar->priv->user_change_time;
+        if (elapsed < USER_CHANGE_HOLD_USEC) {
+                /* The user is still changing the volume, wait for a pause */
+                bar->priv->resync_id = g_timeout_add ((guint) ((USER_CHANGE_HOLD_USEC - elapsed) / 1000) + 1,
+                                                      resync_adjustment_cb,
+                                                      bar);
+                return G_SOURCE_REMOVE;
+        }
+
+        bar->priv->resync_id = 0;
+        update_adjustment_value (bar);
+        return G_SOURCE_REMOVE;
+}
+
+/* More jumping prevention */
+static void
+sync_adjustment_from_control (GvcChannelBar *bar)
+{
+        if (g_get_monotonic_time () - bar->priv->user_change_time >= USER_CHANGE_HOLD_USEC) {
+                update_adjustment_value (bar);
+                return;
+        }
+
+        if (bar->priv->resync_id == 0)
+                bar->priv->resync_id = g_timeout_add (USER_CHANGE_HOLD_USEC / 1000,
+                                                      resync_adjustment_cb,
+                                                      bar);
+}
+
 static void
 on_control_volume_notify (MateMixerStreamControl *control,
                           GParamSpec             *pspec,
                           GvcChannelBar          *bar)
 {
-        update_adjustment_value (bar);
+        sync_adjustment_from_control (bar);
 }
 
 static void
@@ -555,7 +606,7 @@ on_control_mute_notify (MateMixerStreamControl *control,
                                                    on_mute_button_toggled,
                                                    bar);
         }
-        update_adjustment_value (bar);
+        sync_adjustment_from_control (bar);
 }
 
 MateMixerStreamControl *
@@ -588,6 +639,7 @@ gvc_channel_bar_set_control (GvcChannelBar *bar, MateMixerStreamControl *control
         }
 
         bar->priv->control = control;
+        bar->priv->user_change_time = 0;
 
         if (control != NULL)
                 bar->priv->control_flags = mate_mixer_stream_control_get_flags (control);
@@ -1053,10 +1105,24 @@ gvc_channel_bar_get_property (GObject     *object,
 }
 
 static void
+gvc_channel_bar_dispose (GObject *object)
+{
+        GvcChannelBar *bar = GVC_CHANNEL_BAR (object);
+
+        if (bar->priv->resync_id != 0) {
+                g_source_remove (bar->priv->resync_id);
+                bar->priv->resync_id = 0;
+        }
+
+        G_OBJECT_CLASS (gvc_channel_bar_parent_class)->dispose (object);
+}
+
+static void
 gvc_channel_bar_class_init (GvcChannelBarClass *klass)
 {
         GObjectClass *object_class = G_OBJECT_CLASS (klass);
 
+        object_class->dispose      = gvc_channel_bar_dispose;
         object_class->set_property = gvc_channel_bar_set_property;
         object_class->get_property = gvc_channel_bar_get_property;
 
