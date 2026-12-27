@@ -39,7 +39,7 @@ msgstr "更改音量以及声音事件"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;volume;control;mixer;settings;sound;events;音量;控制;混音器;设置;声音;事件;"
+msgstr "MATE;volume;control;mixer;settings;sound;events;音量;控制;混音器;设置;事件;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

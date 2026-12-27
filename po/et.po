@@ -39,7 +39,7 @@ msgstr "Helitugevuse muutmine ja sündmuste jaoks helide määramine"
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
 msgstr ""
-"MATE;volume;control;mixer;settings;sound;events;mikser;heli;juhtimine;seadistused;helid;sündmused;valjus;tugevus;"
+"MATE;volume;control;mixer;settings;sound;events;mikser;juhtimine;seadistused;helid;sündmused;valjus;tugevus;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

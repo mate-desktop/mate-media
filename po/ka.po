@@ -35,7 +35,7 @@ msgstr ""
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
 msgstr ""
-"MATE;volume;control;mixer;settings;sound;events;ხმა;მართვა;მიქსერი;მორგება;მოვლენები;"
+"MATE;volume;control;mixer;settings;sound;events;მართვა;მიქსერი;მორგება;მოვლენები;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

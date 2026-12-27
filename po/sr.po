@@ -33,7 +33,7 @@ msgstr "Измените јачину звука и догађаје звука"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "Мејт;јачина;управљање;миксер;подешавања;звук;догађаји;"
+msgstr "Мејт;јачина;управљање;миксер;подешавања;догађаји;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

@@ -44,7 +44,7 @@ msgstr "Alterar volume do áudio e sons de eventos"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;volume;controle;mixer;configurações;som;eventos;"
+msgstr "MATE;volume;controle;mixer;configurações;eventos;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256
