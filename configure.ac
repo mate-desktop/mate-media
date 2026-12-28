@@ -1,7 +1,7 @@
 AC_PREREQ(2.60)
 
 AC_INIT([mate-media],
-        [1.29.0],
+        [1.29.1],
         [https://mate-desktop.org/])
 
 AC_CONFIG_AUX_DIR([build-aux])

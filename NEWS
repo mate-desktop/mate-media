@@ -1,3 +1,9 @@
+### mate-media 1.29.1
+
+  * Fix the volume dock position on bottom panels
+  * mpris: Keep the volume popup on screen and close it properly on Wayland
+  * gvc-channel-bar: Stop the volume slider jumping back on slow devices
+
 ### mate-media 1.29.0
 
   * gvc-sound-theme-chooser: Fix sound theme combobox not updating visually
