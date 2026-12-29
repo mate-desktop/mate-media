@@ -41,7 +41,7 @@ msgstr "Lautstärke und Ereignissenklänge ändern"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;Lautstärke;Steuerung;Mixer;Einstellungen;Klang;Ereignisse;"
+msgstr "MATE;Lautstärke;Steuerung;Mixer;Einstellungen;Ereignisse;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

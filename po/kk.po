@@ -33,7 +33,7 @@ msgstr "Дыбыс деңгейін және дыбыстық оқиғалард
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;дыбыс деңгейі;басқару;микшер;баптаулар;дыбыс;оқиғалар;"
+msgstr "MATE;дыбыс деңгейі;басқару;микшер;баптаулар;оқиғалар;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

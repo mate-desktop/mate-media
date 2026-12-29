@@ -34,7 +34,7 @@ msgstr "Canvieu el volum del so i els sons dels esdeveniments"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;volum;control;mesclador;ajusts;so;esdeveniments;"
+msgstr "MATE;volum;control;mesclador;ajusts;esdeveniments;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

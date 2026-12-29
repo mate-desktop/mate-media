@@ -32,7 +32,7 @@ msgstr "Ubah volum bunyi dan peristiwa bunyi"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;volum;kawalan;pengadun;tetapan;bunyi;peristiwa;"
+msgstr "MATE;volum;kawalan;pengadun;tetapan;peristiwa;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

@@ -40,7 +40,7 @@ msgstr "Změní hlasitost zvuku a přiřadí zvuky k událostem"
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
 msgstr ""
-"MATE;hlasitost;ovládání;ovládat;mixer;směšovač;nastavení;zvuk;události;"
+"MATE;hlasitost;ovládání;ovládat;mixer;směšovač;nastavení;události;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

@@ -39,7 +39,7 @@ msgstr "Ses seviyesini ve olay seslerini değiştir"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;ses;kontrol;denetim;mikser;ayarlar;olaylar;"
+msgstr "MATE;kontrol;denetim;mikser;ayarlar;olaylar;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

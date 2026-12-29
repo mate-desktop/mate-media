@@ -39,7 +39,7 @@ msgstr "Зміна гучности звуку та прив'язка звукі
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;гучність;контроль;змішувач;налаштування;звук;події;"
+msgstr "MATE;гучність;контроль;змішувач;налаштування;події;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256

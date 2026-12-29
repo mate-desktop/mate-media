@@ -42,7 +42,7 @@ msgstr "Ändra ljudvolym och ljudhändelser"
 #. localize the semicolons! The list MUST also end with a semicolon!
 #: data/mate-volume-control.desktop.in.in:13
 msgid "MATE;volume;control;mixer;settings;sound;events;"
-msgstr "MATE;volym;kontroll;mixer;inställningar;ljud;händelser;"
+msgstr "MATE;volym;kontroll;mixer;inställningar;händelser;"
 
 #: data/mate-volume-control-status-icon.desktop.in:3
 #: mate-volume-control/dialog-main.c:256
